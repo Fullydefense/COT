@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>COT FX (Legacy) – Historie importieren + Browser-Cache</title>
+  <style>
+    :root{--bg:#0f172a;--panel:#111827;--panel2:#0b1220;--text:#e5e7eb;--muted:#9ca3af;--red:#ef4444;--blue:#3b82f6;--yellow:#f59e0b;--border:rgba(148,163,184,.2)}
+    html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:14px/1.4 system-ui,Segoe UI,Roboto,Helvetica,Arial}
+    header{padding:12px 14px;border-bottom:1px solid var(--border)}
+    h1{margin:0 0 4px;font-size:18px}
+    .sub{color:var(--muted);font-size:12px}
+    .wrap{max-width:1200px;margin:0 auto;padding:14px}
+    .grid{display:grid;grid-template-columns:1fr 420px;gap:14px}
+    @media (max-width:1100px){.grid{grid-template-columns:1fr}}
+    .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;overflow:hidden}
+    .card h2{margin:0;padding:8px 10px;border-bottom:1px solid var(--border);font-size:14px;color:var(--muted)}
+    .pad{padding:10px}
+    .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    select,button,textarea,input[type="file"]{background:var(--panel2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px 10px;font-size:13px}
+    button{cursor:pointer}
+    textarea{width:100%;min-height:110px;resize:vertical}
+    .badge{display:inline-flex;gap:6px;align-items:center;padding:4px 8px;border:1px solid var(--border);border-radius:999px;background:var(--panel2);font-size:12px}
+    .dot{width:10px;height:10px;border-radius:999px;display:inline-block}
+    .dot.red{background:var(--red)} .dot.blue{background:var(--blue)} .dot.yellow{background:var(--yellow)}
+    .status{font-size:12px;color:var(--muted);margin-top:6px}
+    .status.error{color:#f87171}
+    .chartbox{height:360px;background:#0b1220;border-radius:8px}
+    canvas{width:100%;height:100%}
+    table{width:100%;border-collapse:collapse;font-size:12px}
+    th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap}
+    th:first-child,td:first-child{text-align:left}
+    .scroll{max-height:360px;overflow:auto}
+    .small{font-size:11px;color:var(--muted)}
+    .note{font-size:12px;color:var(--muted)}
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
+</head>
+<body>
+  <header>
+    <h1>COT FX (Legacy)</h1>
+    <div class="sub">Retail (Nonreportable, rot) · Commercial (blau) · Non-Commercial (gelb) · Datenquelle: CFTC (Weekly + Jahresarchive)</div>
+  </header>
+
+  <div class="wrap">
+    <div class="grid">
+      <!-- Chart -->
+      <div class="card">
+        <h2>Chart – Nettopositionen</h2>
+        <div class="pad">
+          <div class="row">
+            <label>Markt:
+              <select id="symbol">
+                <option value="EUR">EUR – Euro FX (CME)</option>
+                <option value="GBP">GBP – British Pound (CME)</option>
+                <option value="CAD">CAD – Canadian Dollar (CME)</option>
+                <option value="CHF">CHF – Swiss Franc (CME)</option>
+                <option value="JPY">JPY – Japanese Yen (CME)</option>
+                <option value="AUD">AUD – Australian Dollar (CME)</option>
+                <option value="NZD">NZD – New Zealand Dollar (CME)</option>
+                <option value="USD">USD – U.S. Dollar Index (ICE)</option>
+              </select>
+            </label>
+            <span class="badge"><span class="dot red"></span>Retail</span>
+            <span class="badge"><span class="dot blue"></span>Commercial</span>
+            <span class="badge"><span class="dot yellow"></span>Non-Commercial</span>
+          </div>
+          <div id="status" class="status">Importiere Historie (rechts) – danach lädt die Seite immer automatisch aus dem Browser-Cache.</div>
+          <div class="chartbox"><canvas id="chart"></canvas></div>
+        </div>
+      </div>
+
+      <!-- Import + Cache -->
+      <div class="card">
+        <h2>Daten importieren · speichern</h2>
+        <div class="pad">
+          <div class="note" style="margin-bottom:8px">
+            Einmalig Historie laden (z. B. fut_fin_2021.zip … fut_fin_2025.zip). Danach wöchentlich FinFutWk.txt hinzufügen. Alle Daten werden lokal im Browser gespeichert (IndexedDB).
+          </div>
+          <div class="row">
+            <label>Historie importieren:
+              <input type="file" id="filesHistory" accept=".zip,.csv,.txt" multiple />
+            </label>
+            <label>Woche hinzufügen:
+              <input type="file" id="fileWeekly" accept=".txt,.csv" />
+            </label>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button id="btnExport">Export JSON</button>
+            <button id="btnImportJson">Import JSON</button>
+            <input type="file" id="fileJson" accept="application/json" style="display:none" />
+            <button id="btnClear">Speicher leeren</button>
+          </div>
+          <textarea id="log" placeholder="Log / Meldungen …"></textarea>
+          <div class="small" style="margin-top:6px">
+            Quellen: Jahresarchive (Combined/Futures-Only) z. B. https://www.cftc.gov/files/dea/history/fut_fin_2024.zip · Weekly: https://www.cftc.gov/dea/newcot/FinFutWk.txt
+          </div>
+        </div>
+        <h2>Letzte Werte</h2>
+        <div class="pad scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Datum</th>
+                <th>Retail</th>
+                <th>Commercial</th>
+                <th>Non-Commercial</th>
+                <th>Open Interest</th>
+              </tr>
+            </thead>
+            <tbody id="tbody">
+              <tr><td colspan="5" class="small">Noch keine Daten.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // Märkte
+  const marketMatchers = {
+    EUR: /EURO\s*FX/i,
+    GBP: /(BRITISH\s*POUND(\s*STERLING)?)/i,
+    CAD: /CANADIAN\s*DOLLAR/i,
+    CHF: /SWISS\s*FRANC/i,
+    JPY: /JAPANESE\s*YEN/i,
+    AUD: /AUSTRALIAN\s*DOLLAR/i,
+    NZD: /NEW\s*ZEALAND\s*DOLLAR/i,
+    USD: /(U\.?S\.?\s*DOLLAR\s*INDEX|US\s*DOLLAR\s*INDEX|DOLLAR\s*INDEX)/i
+  };
+
+  // UI/State
+  let currentSymbol = "EUR";
+  let chart;
+  const $ = id => document.getElementById(id);
+  const tbody = $("tbody");
+  const statusEl = $("status");
+  const logEl = $("log");
+
+  function setStatus(msg, err=false){ statusEl.textContent = msg; statusEl.className = "status" + (err?" error":""); }
+  function log(msg){ logEl.value += (logEl.value ? "\n" : "") + msg; logEl.scrollTop = logEl.scrollHeight; }
+  function fmt(n){ return Intl.NumberFormat('de-DE').format(+n||0); }
+  function css(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+  // IndexedDB minimal
+  const DB_NAME = "cotfx"; const STORE = "kv";
+  function openDB(){
+    return new Promise((res,rej)=>{
+      const req = indexedDB.open(DB_NAME,1);
+      req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+  }
+  async function idbGet(key){
+    const db = await openDB();
+    return new Promise((res,rej)=>{
+      const tx = db.transaction(STORE,"readonly"); const st = tx.objectStore(STORE);
+      const r = st.get(key);
+      r.onsuccess = () => res(r.result ? JSON.parse(r.result) : null);
+      r.onerror = () => rej(r.error);
+    });
+  }
+  async function idbSet(key, val){
+    const db = await openDB();
+    return new Promise((res,rej)=>{
+      const tx = db.transaction(STORE,"readwrite"); const st = tx.objectStore(STORE);
+      const r = st.put(JSON.stringify(val), key);
+      r.onsuccess = () => res();
+      r.onerror = () => rej(r.error);
+    });
+  }
+  async function idbDel(key){
+    const db = await openDB();
+    return new Promise((res,rej)=>{
+      const tx = db.transaction(STORE,"readwrite"); const st = tx.objectStore(STORE);
+      const r = st.delete(key);
+      r.onsuccess = () => res();
+      r.onerror = () => rej(r.error);
+    });
+  }
+
+  // Normalisierte Daten: Array von {symbol, dateStr, retail, comm, noncomm, oi}
+  let series = []; // Arbeitskopie (aus Cache + Importen)
+  function keyOf(r){ return r.symbol+"|"+r.dateStr; }
+
+  // CSV/Helfer
+  function splitCSVLine(line){
+    const out=[]; let cur=""; let inQ=false;
+    for(let i=0;i<line.length;i++){
+      const ch=line[i], nx=line[i+1];
+      if(ch === '"'){ if(inQ && nx==='"'){cur+='"'; i++;} else inQ=!inQ; }
+      else if(ch === ',' && !inQ){ out.push(cur); cur=""; }
+      else cur+=ch;
+    }
+    out.push(cur);
+    return out;
+  }
+  function normalizeKey(k){ return String(k||"").toLowerCase().replace(/\u2013|\u2014/g,"-").replace(/[^a-z0-9]+/g,"_").replace(/^_+|_+$/g,"").replace(/_+/g,"_"); }
+  function isHeaderPresent(text){ return /Market[_ ]and[_ ]Exchange[_ ]Names|Market and Exchange Names/i.test(text.slice(0,600)); }
+
+  // Parser mit Kopfzeile (Jahres-CSV)
+  function parseWithHeader(text){
+    const ln = text.replace(/\r\n?/g,"\n").split("\n").filter(x=>x.trim().length);
+    if(!ln.length) return [];
+    let hi = ln.findIndex(l => /Market.*Exchange.*|Market_and_Exchange/i.test(l)); if(hi<0) hi=0;
+    const headers = splitCSVLine(ln[hi]).map(normalizeKey);
+    const H = {
+      market:["market_and_exchange_names","market_and_exchange_name","market_and_exchange"],
+      date:["as_of_date_in_form_yyyy-mm-dd","report_date_as_yyyy-mm-dd","report_date"],
+      oi:["open_interest_all","open_interest_all_futonly","open_interest_all_futures_only","open_interest_all_futures_combined"],
+      nc_l:["noncomm_positions_long_futonly","noncomm_positions_long_all","noncommercial_positions_long_all","noncommercial_positions_long_futonly"],
+      nc_s:["noncomm_positions_short_futonly","noncomm_positions_short_all","noncommercial_positions_short_all","noncommercial_positions_short_futonly"],
+      c_l:["comm_positions_long_futonly","comm_positions_long_all","commercial_positions_long_all","commercial_positions_long_futonly"],
+      c_s:["comm_positions_short_futonly","comm_positions_short_all","commercial_positions_short_all","commercial_positions_short_futonly"],
+      nr_l:["nonrept_positions_long_futonly","nonrept_positions_long_all","nonreportable_positions_long_all","nonreportable_positions_long_futonly"],
+      nr_s:["nonrept_positions_short_futonly","nonrept_positions_short_all","nonreportable_positions_short_all","nonreportable_positions_short_futonly"]
+    };
+    const pick=(o,ks)=>{ for(const k of ks){ if(o[k]!=null && o[k] !== "") return o[k]; } return undefined; };
+    const num=v=>{ const n=+String(v??"").replace(/,/g,"").trim(); return isFinite(n)?n:0; };
+    const out=[];
+    for(let i=hi+1;i<ln.length;i++){
+      const arr = splitCSVLine(ln[i]); if(!arr.length) continue;
+      const rec = {}; headers.forEach((h,idx)=> rec[h]=arr[idx]);
+      const market = String(pick(rec,H.market)||""); if(!market) continue;
+      const low = market.toLowerCase(); let sym=null; for(const [s,rx] of Object.entries(marketMatchers)){ if(rx.test(low)){ sym=s; break; } }
+      if(!sym) continue;
+      const dateStr = String(pick(rec,H.date)||"").trim(); if(!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
+      const oi = num(pick(rec,H.oi));
+      const nc = num(pick(rec,H.nc_l)) - num(pick(rec,H.nc_s));
+      const c  = num(pick(rec,H.c_l))  - num(pick(rec,H.c_s));
+      const nr = num(pick(rec,H.nr_l)) - num(pick(rec,H.nr_s));
+      out.push({symbol:sym,dateStr,retail:nr,comm:c,noncomm:nc,oi});
+    }
+    return out;
+  }
+
+  // Parser Weekly ohne Kopfzeile (FinFutWk.txt)
+  function parseWeeklyNoHeader(text){
+    const lines = text.replace(/\r\n?/g,"\n").split("\n").filter(x=>x.trim().length);
+    const out=[];
+    for(const line of lines){
+      const arr = splitCSVLine(line); if(!arr.length) continue;
+      const market = (arr[0]||"").replace(/^"+|"+$/g,""); const mLow = market.toLowerCase();
+      let sym=null; for(const [s,rx] of Object.entries(marketMatchers)){ if(rx.test(mLow)){ sym=s; break; } }
+      if(!sym) continue;
+      // Datum (YYYY-MM-DD)
+      const di = arr.findIndex(t => /^\d{4}-\d{2}-\d{2}$/.test(String(t).trim())); if(di<0) continue;
+      const dateStr = String(arr[di]).trim();
+
+      // Nimm ab date die Integer-Spalte bis zu den Dezimalfeldern (Percents etc.)
+      const ints=[]; for(let i=di+1;i<arr.length;i++){ const t=String(arr[i]??"").trim(); if(!t) continue; if(/[.]/.test(t)) break; if(/^[-+]?\d+$/.test(t)) ints.push(parseInt(t,10)); }
+      if(ints.length<10) continue;
+      // Tail finden [TR_L, TR_S, NR_L, NR_S] mit TR_L+NR_L==TR_S+NR_S
+      let trL=0,trS=0,nrL=0,nrS=0, oi=0, ti=-1;
+      for(let i=ints.length-4;i>=0;i--){ const A=ints[i],B=ints[i+1],C=ints[i+2],D=ints[i+3]; if(A>=0&&B>=0&&C>=0&&D>=0&&(A+C)===(B+D)&&(A+C)>1000){ trL=A; trS=B; nrL=C; nrS=D; oi=A+C; ti=i; break; } }
+      if(ti<0) continue;
+      // Fünferfenster [NC_L, NC_S, NC_SPR, C_L, C_S] vor dem Tail
+      let ncL=0,ncS=0,cL=0,cS=0, ok=false;
+      for(let i=0;i<=ti-5;i++){ const a=ints[i],b=ints[i+1],c=ints[i+2],d=ints[i+3],e=ints[i+4];
+        if([a,b,c,d,e].every(v=>v>=0) && (a+c+d)===trL && (b+c+e)===trS){ ncL=a; ncS=b; cL=d; cS=e; ok=true; break; } }
+      if(!ok){ const a=ints[0],b=ints[1],c=ints[2],d=ints[3],e=ints[4]; ncL=a; ncS=b; cL=d; cS=e; }
+
+      out.push({symbol:sym,dateStr, retail:(nrL-nrS), comm:(cL-cS), noncomm:(ncL-ncS), oi});
+    }
+    return out;
+  }
+
+  // Dateien laden (ZIP/TXT/CSV)
+  async function handleFiles(fileList){
+    let added=0;
+    for(const f of fileList){
+      try{
+        const name = f.name.toLowerCase();
+        if(name.endsWith(".zip")){
+          const buf = new Uint8Array(await f.arrayBuffer());
+          const unz = fflate.unzipSync(buf);
+          for(const [entry, content] of Object.entries(unz)){
+            if(!/\.(csv|txt)$/i.test(entry)) continue;
+            const txt = new TextDecoder("utf-8").decode(content);
+            const recs = isHeaderPresent(txt) ? parseWithHeader(txt) : parseWeeklyNoHeader(txt);
+            added += mergeSeries(recs);
+            log(`ZIP ${f.name} → ${entry}: +${recs.length} (gemerged: ${added})`);
+          }
+        } else if(name.endsWith(".txt") || name.endsWith(".csv")){
+          const txt = await f.text();
+          const recs = isHeaderPresent(txt) ? parseWithHeader(txt) : parseWeeklyNoHeader(txt);
+          added += mergeSeries(recs);
+          log(`${f.name}: +${recs.length} (gemerged kumuliert: ${added})`);
+        } else {
+          log(`Übersprungen: ${f.name}`);
+        }
+      } catch(e){
+        log(`Fehler bei ${f.name}: ${e.message||e}`);
+      }
+    }
+    await persist();
+    render();
+    setStatus(`Import abgeschlossen. Neu hinzugefügt (nach Merge): ~${added}. Gesamt Datumpunkte: ${series.length}.`);
+  }
+
+  function mergeSeries(recs){
+    if(!recs || !recs.length) return 0;
+    const map = new Map(series.map(r => [keyOf(r), r]));
+    let newCount=0;
+    for(const r of recs){ const k=keyOf(r); if(!map.has(k)){ map.set(k,r); newCount++; } else { map.set(k,r); } } // prefer newer
+    series = Array.from(map.values());
+    return newCount;
+  }
+
+  // Persistenz
+  async function persist(){ await idbSet("series", series); }
+  async function loadFromCache(){
+    const s = await idbGet("series");
+    if(s && Array.isArray(s) && s.length){
+      series = s;
+      setStatus(`Aus Cache geladen: ${series.length} Datumpunkte.`, false);
+      log(`Cache geladen (${series.length})`);
+      render();
+    } else {
+      setStatus("Noch kein Cache. Importiere Historie (Jahres-ZIPs) und/oder Weekly.", false);
+    }
+  }
+
+  // Render
+  function render(){
+    const sym = $("symbol").value;
+    const byKey = new Map();
+    for(const r of series){ if(r.symbol!==sym) continue; byKey.set(r.symbol+"|"+r.dateStr, r); }
+    const arr = Array.from(byKey.values()).sort((a,b)=> a.dateStr.localeCompare(b.dateStr));
+
+    // Tabelle
+    tbody.innerHTML = arr.length ? arr.slice().reverse().slice(0,200).map(r=>`
+      <tr>
+        <td>${r.dateStr}</td>
+        <td>${fmt(r.retail)}</td>
+        <td>${fmt(r.comm)}</td>
+        <td>${fmt(r.noncomm)}</td>
+        <td>${fmt(r.oi)}</td>
+      </tr>
+    `).join("") : `<tr><td colspan="5" class="small">Keine Zeilen für ${sym} gefunden.</td></tr>`;
+
+    // Chart
+    const labels = arr.map(r=>r.dateStr);
+    const dsRetail = arr.map(r=>r.retail);
+    const dsComm   = arr.map(r=>r.comm);
+    const dsNComm  = arr.map(r=>r.noncomm);
+    const ctx = $("chart");
+    if(!chart){
+      chart = new Chart(ctx, {
+        type:"line",
+        data:{
+          labels,
+          datasets:[
+            {label:"Retail (Nonreportable)", data: dsRetail, borderColor: css('--red'), pointRadius:0, tension:.25, borderWidth:1.6},
+            {label:"Commercial", data: dsComm, borderColor: css('--blue'), pointRadius:0, tension:.25, borderWidth:1.6},
+            {label:"Non-Commercial", data: dsNComm, borderColor: css('--yellow'), pointRadius:0, tension:.25, borderWidth:1.6}
+          ]
+        },
+        options:{
+          animation:false, maintainAspectRatio:false,
+          scales:{
+            x:{ticks:{color:css('--muted')}, grid:{color:"rgba(148,163,184,.1)"}},
+            y:{ticks:{color:css('--muted'), callback:v=>fmt(v)}, grid:{color:"rgba(148,163,184,.1)"}}
+          },
+          plugins:{legend:{labels:{color:css('--muted')}}}
+        }
+      });
+    } else {
+      chart.data.labels = labels;
+      chart.data.datasets[0].data = dsRetail;
+      chart.data.datasets[1].data = dsComm;
+      chart.data.datasets[2].data = dsNComm;
+      chart.update();
+    }
+  }
+
+  // Export/Import JSON der normalisierten Daten
+  $("btnExport").addEventListener("click", ()=>{
+    const blob = new Blob([JSON.stringify(series)], {type:"application/json"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "cotfx_series.json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+  $("btnImportJson").addEventListener("click", ()=> $("fileJson").click());
+  $("fileJson").addEventListener("change", async e=>{
+    const f = e.target.files?.[0]; if(!f) return;
+    const txt = await f.text();
+    try {
+      const data = JSON.parse(txt);
+      if(Array.isArray(data)){
+        mergeSeries(data);
+        await persist();
+        render();
+        setStatus(`JSON importiert: ${data.length} Zeilen (gemerged).`);
+      } else {
+        setStatus("Ungültiges JSON-Format.", true);
+      }
+    } catch(err){
+      setStatus("JSON konnte nicht gelesen werden: "+(err?.message||err), true);
+    }
+  });
+
+  // Datei-Imports
+  $("filesHistory").addEventListener("change", e=>{
+    const files = e.target.files; if(files && files.length) handleFiles(files);
+  });
+  $("fileWeekly").addEventListener("change", e=>{
+    const f = e.target.files?.[0]; if(f) handleFiles([f]);
+  });
+
+  $("symbol").addEventListener("change", render);
+  $("btnClear").addEventListener("click", async ()=>{
+    await idbDel("series"); series=[]; render(); setStatus("Cache gelöscht."); log("Cache gelöscht.");
+  });
+
+  // Start
+  loadFromCache();
+})();
+</script>
+</body>
+</html>
